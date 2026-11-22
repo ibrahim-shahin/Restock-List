@@ -72,6 +72,8 @@ it('groups by storage place in the order of your stock-check route', async () =>
   expect(groupTitles()).toEqual(['Pantry', 'Fridge']);
   expect(itemIds(within(screen.getByTestId('stock-group-Fridge')))).toEqual(['milk', 'yogurt']);
   expect(screen.getByLabelText('Fridge, 2 items')).toBeTruthy();
+  // The heading says where; the cards under it don't repeat it.
+  expect(within(screen.getByTestId('stock-group-Fridge')).getAllByText('Fridge')).toHaveLength(1);
   expect(screen.getByTestId('group-by-place').props.accessibilityState).toEqual({ selected: true });
 
   await fireEvent.press(screen.getByTestId('group-by-place'));
@@ -85,6 +87,7 @@ it('groups by store, with an item under each store that sells it', async () => {
   expect(groupTitles()).toEqual(['Market', 'Supermarket']);
   expect(itemIds(within(screen.getByTestId('stock-group-Market')))).toEqual(['rice']);
   expect(itemIds(within(screen.getByTestId('stock-group-Supermarket')))).toEqual(['milk', 'rice', 'yogurt']);
+  expect(within(screen.getByTestId('stock-group-Market')).getByText('Pantry')).toBeTruthy();
   expect(screen.getByText('3 of 3')).toBeTruthy();
 });
 

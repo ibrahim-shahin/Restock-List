@@ -9,11 +9,13 @@ type Props = {
   item: StockItem;
   // Stores where the item is on the buy list, not yet ticked off.
   listedStores: string[];
+  // Off under a storage-place heading, which already says where it is.
+  showLocation?: boolean;
   onEdit: () => void;
   onAddToBuyList: (store: string) => void;
 };
 
-export function StockItemCard({ item, listedStores, onEdit, onAddToBuyList }: Props) {
+export function StockItemCard({ item, listedStores, showLocation = true, onEdit, onAddToBuyList }: Props) {
   const colors = useColors();
   const [choosingStore, setChoosingStore] = useState(false);
   const isListed = listedStores.length > 0;
@@ -52,11 +54,18 @@ export function StockItemCard({ item, listedStores, onEdit, onAddToBuyList }: Pr
               {item.name}
             </Text>
             <View style={styles.metaLine}>
-              <Feather name="map-pin" size={12} color={colors.mutedForeground} />
-              <Text style={[styles.meta, { color: colors.mutedForeground }]} numberOfLines={1}>
-                {item.location}
-              </Text>
-              <View style={[styles.dot, { backgroundColor: colors.border }]} />
+              {showLocation ? (
+                <>
+                  <Feather name="map-pin" size={12} color={colors.mutedForeground} />
+                  {/* The place keeps its width; a long store list is what gets cut short. */}
+                  <Text style={[styles.meta, styles.place, { color: colors.mutedForeground }]} numberOfLines={1}>
+                    {item.location}
+                  </Text>
+                  <View style={[styles.dot, { backgroundColor: colors.border }]} />
+                </>
+              ) : (
+                <Feather name="shopping-bag" size={12} color={colors.mutedForeground} />
+              )}
               <Text style={[styles.meta, { color: colors.mutedForeground }]} numberOfLines={1}>
                 {item.storeTypes.join(', ')}
               </Text>
@@ -165,6 +174,7 @@ const styles = StyleSheet.create({
   name: { fontFamily: 'Inter_600SemiBold', fontSize: 15 },
   metaLine: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   meta: { fontFamily: 'Inter_400Regular', fontSize: 11, flexShrink: 1 },
+  place: { flexShrink: 0, maxWidth: '55%' },
   dot: { height: 3, width: 3, borderRadius: 2, marginHorizontal: 2 },
   quantity: { alignItems: 'center', minWidth: 30 },
   quantityNumber: { fontFamily: 'Inter_700Bold', fontSize: 16 },

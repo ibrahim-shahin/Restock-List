@@ -604,6 +604,7 @@ export default function StockHomeScreen() {
                     key={`${group.key}:${item.id}`}
                     item={item}
                     listedStores={listedStores.get(item.id) ?? []}
+                    showLocation={groupBy !== 'place'}
                     onAddToBuyList={(store) => addItemToBuyList(item, store)}
                     onEdit={() =>
                       router.push({
