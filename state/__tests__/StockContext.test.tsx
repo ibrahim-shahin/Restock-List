@@ -1093,3 +1093,63 @@ describe('adding one item to the buy list', () => {
   });
 });
 
+describe('saving changes straight away', () => {
+  // Inside one act() the screen hasn't updated yet, so this shows the write
+  // starts in the same moment as the change, not after the next render.
+  it('writes an added item before the screen updates, and flushSaves waits for it', async () => {
+    const { result } = await renderStock();
+    let written: { name: string }[] = [];
+    await act(async () => {
+      result.current.saveItem(milk);
+      await result.current.flushSaves();
+      written = savedSnapshot().items;
+    });
+
+    expect(written.map((item) => item.name)).toEqual(['Whole Milk']);
+  });
+
+  it('writes one-time items, removals and ticks straight away too', async () => {
+    const { result } = await renderStock();
+    await act(async () => {
+      result.current.saveItem(milk);
+    });
+
+    let afterAdd: { name: string }[] = [];
+    await act(async () => {
+      result.current.addOneTimeItem({ name: 'Cake', quantity: 1, unit: '', store: 'Bakery' });
+      await result.current.flushSaves();
+      afterAdd = savedSnapshot().shoppingList;
+    });
+    expect(afterAdd.map((entry) => entry.name)).toEqual(['Cake']);
+
+    let afterTick: { purchased: boolean }[] = [];
+    await act(async () => {
+      result.current.togglePurchased(result.current.shoppingList[0].entryId);
+      await result.current.flushSaves();
+      afterTick = savedSnapshot().shoppingList;
+    });
+    expect(afterTick[0].purchased).toBe(true);
+
+    let afterDelete: unknown[] = [];
+    await act(async () => {
+      result.current.deleteItem('wholemilk');
+      await result.current.flushSaves();
+      afterDelete = savedSnapshot().items;
+    });
+    expect(afterDelete).toEqual([]);
+  });
+
+  it('lets flushSaves finish when a write fails, and says so', async () => {
+    const { result } = await renderStock();
+    mockFailures.writes = true;
+
+    await act(async () => {
+      result.current.saveItem(milk);
+      await expect(result.current.flushSaves()).resolves.toBeUndefined();
+    });
+
+    expect(result.current.storageError).toMatch(/could not be saved/);
+    mockFailures.writes = false;
+  });
+});
+

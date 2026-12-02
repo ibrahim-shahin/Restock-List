@@ -21,6 +21,7 @@ const mockStock = {
     startFresh: jest.fn(() => Promise.resolve()),
     getRecoveryData: jest.fn(() => Promise.resolve('{}')),
     deleteSavedCopies: jest.fn(() => Promise.resolve()),
+    flushSaves: jest.fn(() => Promise.resolve()),
   },
 };
 
@@ -48,9 +49,6 @@ jest.mock('@/utils/backup', () => ({
   shareBackupFile: jest.fn(() => Promise.resolve()),
   shareTextFile: jest.fn(() => Promise.resolve()),
   pickBackupFile: jest.fn(() => Promise.resolve({ canceled: true })),
-}));
-jest.mock('@/components/KeyboardAwareScrollViewCompat', () => ({
-  KeyboardAwareScrollViewCompat: jest.requireActual('react-native').ScrollView,
 }));
 jest.mock('expo-router', () => ({ router: { back: jest.fn() } }));
 jest.mock('react-native-safe-area-context', () => ({

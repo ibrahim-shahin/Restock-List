@@ -74,6 +74,9 @@ type StockContextValue = SavedData & {
   removeFromBuyList: (entryId: string) => (() => void) | null;
   togglePurchased: (entryId: string) => void;
   clearPurchased: () => void;
+  // Resolves once every change made so far is written on the phone (or the
+  // write failed). Forms wait for it before closing.
+  flushSaves: () => Promise<void>;
   // Set while the saved stock can't be loaded; saving stays off meanwhile.
   loadProblem: LoadProblem | null;
   // Set when some saved items couldn't be read and were left out.
@@ -279,6 +282,25 @@ function normalizeStockItem(
     ...(readNote(record.note) ? { note: readNote(record.note) } : {}),
     ...(readPrice(record.price) !== undefined ? { price: readPrice(record.price) } : {}),
   };
+}
+
+// An edited item's buy-list entries, updated to match it. An entry goes when
+// the item is no longer sold at that store.
+function relistEntries(list: BuyListItem[], previousId: string, item: StockItem): BuyListItem[] {
+  const entries = new Map<string, BuyListItem>();
+  for (const entry of list) {
+    if (entry.oneTime || entry.id !== previousId) {
+      entries.set(entry.entryId, entry);
+      continue;
+    }
+    const store = item.storeTypes.find(
+      (candidate) => candidate.toLocaleLowerCase() === entry.shoppingStoreType.toLocaleLowerCase(),
+    );
+    if (!store) continue;
+    const entryId = JSON.stringify([item.id, store]);
+    entries.set(entryId, { ...item, entryId, shoppingStoreType: store, purchased: entry.purchased });
+  }
+  return [...entries.values()];
 }
 
 // Can't clash with stock item ids, which are names without spaces.
@@ -566,35 +588,70 @@ export function StockProvider({ children }: { children: ReactNode }) {
 
   const dismissLoadNotice = useCallback(() => setLoadNotice(null), []);
 
+  // Writes the data unless that exact data was written already.
+  const persist = useCallback(
+    (data: SavedData) => {
+      const dataJson = JSON.stringify(data);
+      if (dataJson === lastPersistedJsonRef.current) return;
+
+      lastPersistedJsonRef.current = dataJson;
+      writeSnapshot(data)
+        .then(() => setStorageError(null))
+        .catch(() => {
+          // Forget the failed snapshot so the next change retries the save.
+          if (lastPersistedJsonRef.current === dataJson) {
+            lastPersistedJsonRef.current = '';
+          }
+          setStorageError(
+            'Your changes could not be saved on this device. Please try again.',
+          );
+        });
+    },
+    [writeSnapshot],
+  );
+
+  // Saving stays off while loading, and while the saved stock can't be read.
+  const canPersistNowRef = useRef(false);
+  useLayoutEffect(() => {
+    canPersistNowRef.current = !isLoading && canPersist;
+  }, [canPersist, isLoading]);
+
   useEffect(() => {
     if (isLoading || !canPersist) return;
-    const dataJson = JSON.stringify(savedData);
-    if (dataJson === lastPersistedJsonRef.current) return;
+    persist(savedData);
+  }, [canPersist, isLoading, persist, savedData]);
 
-    lastPersistedJsonRef.current = dataJson;
-    writeSnapshot(savedData)
-      .then(() => setStorageError(null))
-      .catch(() => {
-        // Forget the failed snapshot so the next change retries the save.
-        if (lastPersistedJsonRef.current === dataJson) {
-          lastPersistedJsonRef.current = '';
-        }
-        setStorageError(
-          'Your changes could not be saved on this device. Please try again.',
-        );
-      });
-  }, [canPersist, isLoading, savedData, writeSnapshot]);
+  // Shows the next data and starts writing it in the same moment, before the
+  // screen updates. A screen that closes next, or the app stopping, can't
+  // lose it. The effect above then finds it written already.
+  const commit = useCallback(
+    (next: SavedData) => {
+      currentDataRef.current = next;
+      setItems(next.items);
+      setShoppingList(next.shoppingList);
+      setRecentLocations(next.recentLocations);
+      setRecentStores(next.recentStores);
+      if (canPersistNowRef.current) persist(next);
+    },
+    [persist],
+  );
+
+  const flushSaves = useCallback(
+    () => writeQueueRef.current.then(() => undefined, () => undefined),
+    [],
+  );
 
   const saveItem = useCallback((draft: StockItemDraft, id?: string) => {
+    const current = currentDataRef.current;
     const name = draft.name.trim();
     const existingItem = id
-      ? currentDataRef.current.items.find((item) => item.id === id)
+      ? current.items.find((item) => item.id === id)
       : undefined;
     const baseItemId = itemIdFromName(name);
     const keepingExistingName =
       existingItem !== undefined &&
       itemIdFromName(existingItem.name) === baseItemId;
-    const duplicate = currentDataRef.current.items.some(
+    const duplicate = current.items.some(
       (item) =>
         item.id !== existingItem?.id &&
         itemIdFromName(item.name) === baseItemId,
@@ -605,7 +662,7 @@ export function StockProvider({ children }: { children: ReactNode }) {
       : assignUniqueItemId(
           name,
           new Set(
-            currentDataRef.current.items
+            current.items
               .filter((item) => item.id !== existingItem?.id)
               .map((item) => item.id),
           ),
@@ -613,7 +670,7 @@ export function StockProvider({ children }: { children: ReactNode }) {
 
     // Reuse the spelling other items already use, so "fridge" and "Fridge"
     // count as the same place in stock checks and buy lists.
-    const otherItems = currentDataRef.current.items.filter(
+    const otherItems = current.items.filter(
       (item) => item.id !== existingItem?.id,
     );
     const location = matchSpelling(
@@ -648,60 +705,37 @@ export function StockProvider({ children }: { children: ReactNode }) {
       id: itemId,
       createdAt: existingItem?.createdAt ?? Date.now(),
     };
-    setItems((current) => {
-      return existingItem
-        ? current.map((item) =>
-            item.id === existingItem.id ? savedItem : item,
-          )
-        : [...current, savedItem];
-    });
-    if (existingItem) {
-      setShoppingList((current) => {
-        const entries = new Map<string, BuyListItem>();
-        for (const entry of current) {
-          if (entry.oneTime || entry.id !== existingItem.id) {
-            entries.set(entry.entryId, entry);
-            continue;
-          }
-          // Keep the entry only while the item is still sold at that store.
-          const store = storeTypes.find(
-            (candidate) =>
-              candidate.toLocaleLowerCase() ===
-              entry.shoppingStoreType.toLocaleLowerCase(),
-          );
-          if (!store) continue;
-          entries.set(JSON.stringify([itemId, store]), {
-            ...savedItem,
-            entryId: JSON.stringify([itemId, store]),
-            shoppingStoreType: store,
-            purchased: entry.purchased,
-          });
-        }
-        return [...entries.values()];
-      });
-    }
-    setRecentLocations((current) => rememberPlace(location, current));
-    setRecentStores((current) =>
-      storeTypes.reduce(
+    commit({
+      items: existingItem
+        ? current.items.map((item) => (item.id === existingItem.id ? savedItem : item))
+        : [...current.items, savedItem],
+      shoppingList: existingItem
+        ? relistEntries(current.shoppingList, existingItem.id, savedItem)
+        : current.shoppingList,
+      recentLocations: rememberPlace(location, current.recentLocations),
+      recentStores: storeTypes.reduce(
         (next, store) => rememberPlace(store, next),
-        current,
+        current.recentStores,
       ),
-    );
+    });
     tapFeedback();
     return itemId;
-  }, []);
+  }, [commit]);
 
   const deleteItem = useCallback((id: string) => {
-    setItems((current) => current.filter((item) => item.id !== id));
-    setShoppingList((current) =>
-      current.filter((entry) => entry.oneTime || entry.id !== id),
-    );
+    const current = currentDataRef.current;
+    commit({
+      ...current,
+      items: current.items.filter((item) => item.id !== id),
+      shoppingList: current.shoppingList.filter((entry) => entry.oneTime || entry.id !== id),
+    });
     warningFeedback();
-  }, []);
+  }, [commit]);
 
   const createBuyList = useCallback(
     (itemIds: string[], storeType: string) => {
-      const byId = new Map(items.map((item) => [item.id, item]));
+      const current = currentDataRef.current;
+      const byId = new Map(current.items.map((item) => [item.id, item]));
       const replacementItems = itemIds.flatMap((id) => {
         const item = byId.get(id);
         return item && item.storeTypes.includes(storeType)
@@ -715,18 +749,21 @@ export function StockProvider({ children }: { children: ReactNode }) {
             ]
           : [];
       });
-      setShoppingList((current) => [
-        ...current.filter((item) => item.shoppingStoreType !== storeType),
-        ...replacementItems,
-        // One-time items stay until they're ticked off, even when the check
-        // adds the same thing from stock: they can have their own amount and note.
-        ...current.filter(
-          (entry) => entry.shoppingStoreType === storeType && entry.oneTime && !entry.purchased,
-        ),
-      ]);
+      commit({
+        ...current,
+        shoppingList: [
+          ...current.shoppingList.filter((item) => item.shoppingStoreType !== storeType),
+          ...replacementItems,
+          // One-time items stay until they're ticked off, even when the check
+          // adds the same thing from stock: they can have their own amount and note.
+          ...current.shoppingList.filter(
+            (entry) => entry.shoppingStoreType === storeType && entry.oneTime && !entry.purchased,
+          ),
+        ],
+      });
       successFeedback();
     },
-    [items],
+    [commit],
   );
 
   const addToBuyList = useCallback((itemId: string, storeType: string) => {
@@ -738,14 +775,15 @@ export function StockProvider({ children }: { children: ReactNode }) {
     if (existing && !existing.purchased) return false;
     const entry: BuyListItem = { ...item, entryId, shoppingStoreType: storeType, purchased: false };
     // A ticked-off entry comes back where it was; otherwise it goes at the end.
-    setShoppingList((list) =>
-      existing
-        ? list.map((candidate) => (candidate.entryId === entryId ? entry : candidate))
-        : [...list, entry],
-    );
+    commit({
+      ...current,
+      shoppingList: existing
+        ? current.shoppingList.map((candidate) => (candidate.entryId === entryId ? entry : candidate))
+        : [...current.shoppingList, entry],
+    });
     tapFeedback();
     return true;
-  }, []);
+  }, [commit]);
 
   const addOneTimeItem = useCallback((draft: OneTimeItemDraft) => {
     const current = currentDataRef.current;
@@ -771,67 +809,79 @@ export function StockProvider({ children }: { children: ReactNode }) {
     if (alreadyListed) return `${name} is already on your list for ${store}.`;
 
     const id = oneTimeEntryId();
-    setShoppingList((list) => [
-      ...list,
-      {
-        id,
-        name,
-        minimumQuantity: 0,
-        restockQuantity: draft.quantity,
-        unit: draft.unit.trim(),
-        location: '',
-        storeTypes: [store],
-        createdAt: Date.now(),
-        entryId: JSON.stringify([id, store]),
-        shoppingStoreType: store,
-        purchased: false,
-        oneTime: true,
-        ...(readNote(draft.note) ? { note: readNote(draft.note) } : {}),
-        ...(readPrice(draft.price) !== undefined ? { price: readPrice(draft.price) } : {}),
-      },
-    ]);
-    setRecentStores((recent) => rememberPlace(store, recent));
+    const entry: BuyListItem = {
+      id,
+      name,
+      minimumQuantity: 0,
+      restockQuantity: draft.quantity,
+      unit: draft.unit.trim(),
+      location: '',
+      storeTypes: [store],
+      createdAt: Date.now(),
+      entryId: JSON.stringify([id, store]),
+      shoppingStoreType: store,
+      purchased: false,
+      oneTime: true,
+      ...(readNote(draft.note) ? { note: readNote(draft.note) } : {}),
+      ...(readPrice(draft.price) !== undefined ? { price: readPrice(draft.price) } : {}),
+    };
+    commit({
+      ...current,
+      shoppingList: [...current.shoppingList, entry],
+      recentStores: rememberPlace(store, current.recentStores),
+    });
     tapFeedback();
     return null;
-  }, []);
+  }, [commit]);
 
   const removeFromBuyList = useCallback((entryId: string) => {
     const list = currentDataRef.current.shoppingList;
     const index = list.findIndex((entry) => entry.entryId === entryId);
     if (index < 0) return null;
     const removed = list[index];
-    setShoppingList((current) => current.filter((entry) => entry.entryId !== entryId));
+    commit({
+      ...currentDataRef.current,
+      shoppingList: list.filter((entry) => entry.entryId !== entryId),
+    });
     return () => {
-      setShoppingList((current) => {
-        // Not if it's back already, or the same thing was added again meanwhile.
-        const nameKey = itemIdFromName(removed.name);
-        const storeKey = removed.shoppingStoreType.toLocaleLowerCase();
-        const alreadyListed = current.some(
-          (entry) =>
-            entry.entryId === removed.entryId ||
-            (!entry.purchased &&
-              entry.shoppingStoreType.toLocaleLowerCase() === storeKey &&
-              itemIdFromName(entry.name) === nameKey),
-        );
-        return alreadyListed ? current : [...current.slice(0, index), removed, ...current.slice(index)];
+      const current = currentDataRef.current;
+      // Not if it's back already, or the same thing was added again meanwhile.
+      const nameKey = itemIdFromName(removed.name);
+      const storeKey = removed.shoppingStoreType.toLocaleLowerCase();
+      const alreadyListed = current.shoppingList.some(
+        (entry) =>
+          entry.entryId === removed.entryId ||
+          (!entry.purchased &&
+            entry.shoppingStoreType.toLocaleLowerCase() === storeKey &&
+            itemIdFromName(entry.name) === nameKey),
+      );
+      if (alreadyListed) return;
+      commit({
+        ...current,
+        shoppingList: [
+          ...current.shoppingList.slice(0, index),
+          removed,
+          ...current.shoppingList.slice(index),
+        ],
       });
     };
-  }, []);
+  }, [commit]);
 
   const togglePurchased = useCallback((entryId: string) => {
-    setShoppingList((current) =>
-      current.map((item) =>
-        item.entryId === entryId
-          ? { ...item, purchased: !item.purchased }
-          : item,
+    const current = currentDataRef.current;
+    commit({
+      ...current,
+      shoppingList: current.shoppingList.map((item) =>
+        item.entryId === entryId ? { ...item, purchased: !item.purchased } : item,
       ),
-    );
+    });
     tapFeedback();
-  }, []);
+  }, [commit]);
 
   const clearPurchased = useCallback(() => {
-    setShoppingList((current) => current.filter((item) => !item.purchased));
-  }, []);
+    const current = currentDataRef.current;
+    commit({ ...current, shoppingList: current.shoppingList.filter((item) => !item.purchased) });
+  }, [commit]);
 
   const importBackup = useCallback(
     (data: unknown) => {
@@ -950,6 +1000,7 @@ export function StockProvider({ children }: { children: ReactNode }) {
       removeFromBuyList,
       togglePurchased,
       clearPurchased,
+      flushSaves,
       importBackup,
     }),
     [
@@ -972,6 +1023,7 @@ export function StockProvider({ children }: { children: ReactNode }) {
       removeFromBuyList,
       togglePurchased,
       clearPurchased,
+      flushSaves,
       importBackup,
     ],
   );

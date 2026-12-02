@@ -1,5 +1,5 @@
 import { Feather } from '@expo/vector-icons';
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Alert,
   Platform,
@@ -11,7 +11,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { KeyboardAwareScrollViewCompat } from '@/components/KeyboardAwareScrollViewCompat';
+import { FormScrollView } from '@/components/FormScrollView';
+import { useCloseForm } from '@/hooks/useCloseForm';
 import { useColors } from '@/hooks/useColors';
 import { useBackupStatus } from '@/state/BackupStatus';
 import { useReminder } from '@/state/Reminder';
@@ -26,9 +27,7 @@ import {
   shareTextFile,
   type BackupPreferences,
 } from '@/utils/backup';
-import { closeAfterKeyboard } from '@/utils/keyboard';
 import { reminderFromValue, type ReminderSettings } from '@/utils/reminders';
-import { router } from 'expo-router';
 
 type ImportResult = {
   importedCount: number;
@@ -135,13 +134,8 @@ export default function DataToolsScreen() {
   const [jsonText, setJsonText] = useState('');
   const [error, setError] = useState('');
   const [isBusy, setIsBusy] = useState(false);
-  // Set once the screen starts closing, so a second tap can't go back twice.
-  const closingRef = useRef(false);
-  function close() {
-    if (closingRef.current) return;
-    closingRef.current = true;
-    closeAfterKeyboard(() => router.back());
-  }
+  // Taps while the screen is closing do nothing.
+  const { close } = useCloseForm();
   const stockData = { items, shoppingList, recentLocations, recentStores };
   const canExport = !isLoading && !isBusy && hasStockData(stockData);
 
@@ -316,7 +310,7 @@ export default function DataToolsScreen() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Go back"
-          onPress={close}
+          onPress={() => void close()}
           style={styles.backButton}
         >
           <Feather name="arrow-left" size={20} color={colors.foreground} />
@@ -325,7 +319,7 @@ export default function DataToolsScreen() {
         <View style={styles.backButton} />
       </View>
 
-      <KeyboardAwareScrollViewCompat
+      <FormScrollView
         contentContainerStyle={[
           styles.content,
           { paddingBottom: insets.bottom + 28 },
@@ -564,7 +558,7 @@ export default function DataToolsScreen() {
         <Text style={[styles.privacyNote, { color: colors.mutedForeground }]}>
           {"Home Stock doesn't send your stock anywhere. Keep your backup file somewhere safe, like Google Drive."}
         </Text>
-      </KeyboardAwareScrollViewCompat>
+      </FormScrollView>
     </View>
   );
 }

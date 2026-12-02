@@ -1,10 +1,12 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import React from 'react';
-import { KeyboardController } from 'react-native-keyboard-controller';
+import { Keyboard } from 'react-native';
 import ItemFormScreen from '@/app/item-form';
 
 const mockSaveItem = jest.fn((_draft: unknown, _id?: string) => 'saved');
+// Resolves when the stock is written; tests can hold it back.
+const mockFlushSaves = jest.fn(() => Promise.resolve());
 
 jest.mock('@/state/StockContext', () => ({
   useStock: () => ({
@@ -14,6 +16,7 @@ jest.mock('@/state/StockContext', () => ({
     isLoading: false,
     saveItem: mockSaveItem,
     deleteItem: jest.fn(),
+    flushSaves: mockFlushSaves,
   }),
 }));
 const mockPrices = {
@@ -31,9 +34,6 @@ jest.mock('expo-haptics', () => ({
   impactAsync: jest.fn(() => Promise.resolve()),
   NotificationFeedbackType: { Success: 'success' },
   ImpactFeedbackStyle: { Light: 'light' },
-}));
-jest.mock('@/components/KeyboardAwareScrollViewCompat', () => ({
-  KeyboardAwareScrollViewCompat: jest.requireActual('react-native').ScrollView,
 }));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
@@ -161,23 +161,45 @@ it('takes three decimals for currencies like the dinar', async () => {
 });
 
 describe('closing', () => {
-  it('waits for the keyboard to finish hiding, then closes once', async () => {
-    let keyboardHidden: () => void = () => undefined;
-    jest.mocked(KeyboardController.dismiss).mockImplementationOnce(
-      () => new Promise<void>((resolve) => (keyboardHidden = resolve)),
-    );
+  it('closes only once the item is written on the phone, and only once', async () => {
+    let written: () => void = () => undefined;
+    mockFlushSaves.mockImplementationOnce(() => new Promise<void>((resolve) => (written = resolve)));
+    const dismiss = jest.spyOn(Keyboard, 'dismiss');
     await render(<ItemFormScreen />);
     await fillInMilk();
 
     await fireEvent.press(screen.getByTestId('save-item-button'));
     await fireEvent.press(screen.getByTestId('save-item-button'));
     await fireEvent.press(screen.getByTestId('close-item-form'));
-    expect(KeyboardController.dismiss).toHaveBeenCalledTimes(1);
+    expect(mockSaveItem).toHaveBeenCalledTimes(1);
+    expect(mockFlushSaves).toHaveBeenCalledTimes(1);
+    // Nothing touches the keyboard or the screen until the save is done.
+    expect(dismiss).not.toHaveBeenCalled();
     expect(router.back).not.toHaveBeenCalled();
 
-    keyboardHidden();
+    written();
     await waitFor(() => expect(router.back).toHaveBeenCalledTimes(1));
-    expect(mockSaveItem).toHaveBeenCalledTimes(1);
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    dismiss.mockRestore();
+  });
+
+  it('closes anyway when saving takes too long', async () => {
+    jest.useFakeTimers();
+    mockFlushSaves.mockImplementationOnce(() => new Promise<void>(() => undefined));
+    await render(<ItemFormScreen />);
+    await fillInMilk();
+
+    await fireEvent.press(screen.getByTestId('save-item-button'));
+    await act(async () => {
+      jest.advanceTimersByTime(1400);
+    });
+    expect(router.back).not.toHaveBeenCalled();
+    await act(async () => {
+      jest.advanceTimersByTime(100);
+    });
+
+    expect(router.back).toHaveBeenCalledTimes(1);
+    jest.useRealTimers();
   });
 
   it('closes without saving from the close button', async () => {
@@ -197,7 +219,7 @@ describe('closing', () => {
     await fireEvent.press(screen.getByTestId('save-item-button'));
 
     expect(screen.getByText('An item with this name is already in your stock. Try another name.')).toBeTruthy();
-    expect(KeyboardController.dismiss).not.toHaveBeenCalled();
+    expect(mockFlushSaves).not.toHaveBeenCalled();
     expect(router.back).not.toHaveBeenCalled();
   });
 });

@@ -1,10 +1,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import React from 'react';
-import { KeyboardController } from 'react-native-keyboard-controller';
 import OneTimeItemScreen from '@/app/one-time-item';
 
 const mockAddOneTimeItem = jest.fn((_draft: unknown): string | null => null);
+// Resolves when the stock is written; tests can hold it back.
+const mockFlushSaves = jest.fn(() => Promise.resolve());
 const mockParams = { current: {} as { store?: string } };
 const mockStores = { current: ['Supermarket', 'Bakery'] };
 
@@ -24,14 +25,12 @@ jest.mock('@/state/StockContext', () => ({
     recentStores: [],
     isLoading: false,
     addOneTimeItem: mockAddOneTimeItem,
+    flushSaves: mockFlushSaves,
   }),
 }));
 jest.mock('expo-router', () => ({
   router: { back: jest.fn() },
   useLocalSearchParams: () => mockParams.current,
-}));
-jest.mock('@/components/KeyboardAwareScrollViewCompat', () => ({
-  KeyboardAwareScrollViewCompat: jest.requireActual('react-native').ScrollView,
 }));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
@@ -60,17 +59,15 @@ it('adds the item for the store it was opened from, then closes', async () => {
     store: 'Bakery',
     note: 'Number shapes',
   });
-  // The keyboard goes first, so the screen never closes while it is still moving.
-  expect(KeyboardController.dismiss).toHaveBeenCalled();
+  // The screen closes once the item is written on the phone.
+  expect(mockFlushSaves).toHaveBeenCalled();
   await waitFor(() => expect(router.back).toHaveBeenCalledTimes(1));
 });
 
 it('adds the item once and closes once, however fast you tap', async () => {
   mockParams.current = { store: 'Bakery' };
-  let keyboardHidden: () => void = () => undefined;
-  jest.mocked(KeyboardController.dismiss).mockImplementationOnce(
-    () => new Promise<void>((resolve) => (keyboardHidden = resolve)),
-  );
+  let written: () => void = () => undefined;
+  mockFlushSaves.mockImplementationOnce(() => new Promise<void>((resolve) => (written = resolve)));
   await render(<OneTimeItemScreen />);
   await fireEvent.changeText(screen.getByTestId('one-time-name-input'), 'Cake');
 
@@ -79,7 +76,7 @@ it('adds the item once and closes once, however fast you tap', async () => {
   await fireEvent.press(screen.getByTestId('close-one-time-item'));
   expect(router.back).not.toHaveBeenCalled();
 
-  keyboardHidden();
+  written();
   await waitFor(() => expect(router.back).toHaveBeenCalledTimes(1));
   expect(mockAddOneTimeItem).toHaveBeenCalledTimes(1);
 });

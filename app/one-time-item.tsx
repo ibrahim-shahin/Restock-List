@@ -1,6 +1,6 @@
 import { Feather } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
-import React, { useRef, useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
+import React, { useState } from 'react';
 import {
   Platform,
   Pressable,
@@ -10,11 +10,11 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { KeyboardAwareScrollViewCompat } from '@/components/KeyboardAwareScrollViewCompat';
+import { FormScrollView } from '@/components/FormScrollView';
+import { useCloseForm } from '@/hooks/useCloseForm';
 import { useColors } from '@/hooks/useColors';
 import { MAX_NOTE_LENGTH, useStock } from '@/state/StockContext';
 import { useSettings } from '@/state/Settings';
-import { closeAfterKeyboard } from '@/utils/keyboard';
 import { cleanPriceInput, formatPrice, readPrice } from '@/utils/price';
 import { cleanQuantityInput } from '@/utils/quantity';
 
@@ -54,16 +54,11 @@ export default function OneTimeItemScreen() {
   const store = typedStore.trim() ? typedStore : chosenStore;
   const [error, setError] = useState('');
 
-  // Set once the screen starts closing, so a second tap can't add or close twice.
-  const closingRef = useRef(false);
-  function close() {
-    if (closingRef.current) return;
-    closingRef.current = true;
-    closeAfterKeyboard(() => router.back());
-  }
+  // Closes once the item is written on the phone; taps while closing do nothing.
+  const { close, isClosing } = useCloseForm();
 
   function save() {
-    if (closingRef.current) return;
+    if (isClosing()) return;
     const message = addOneTimeItem({
       name,
       quantity: Number(quantity || '1'),
@@ -76,7 +71,7 @@ export default function OneTimeItemScreen() {
       setError(message);
       return;
     }
-    close();
+    void close();
   }
 
   const fieldStyle = [
@@ -90,7 +85,7 @@ export default function OneTimeItemScreen() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Close"
-          onPress={close}
+          onPress={() => void close()}
           style={styles.closeButton}
           testID="close-one-time-item"
         >
@@ -100,8 +95,7 @@ export default function OneTimeItemScreen() {
         <View style={{ width: 40 }} />
       </View>
 
-      <KeyboardAwareScrollViewCompat
-        bottomOffset={24}
+      <FormScrollView
         contentContainerStyle={[styles.form, { paddingBottom: insets.bottom + 30 }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
@@ -279,7 +273,7 @@ export default function OneTimeItemScreen() {
             Add to buy list
           </Text>
         </Pressable>
-      </KeyboardAwareScrollViewCompat>
+      </FormScrollView>
     </View>
   );
 }
