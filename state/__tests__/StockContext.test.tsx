@@ -1153,3 +1153,97 @@ describe('saving changes straight away', () => {
   });
 });
 
+describe('how many to buy on the buy list', () => {
+  it('uses the amounts chosen during a check, and the items\' own for the rest', async () => {
+    const { result } = await renderStock();
+    await act(async () => {
+      result.current.saveItem(milk);
+      result.current.saveItem(bread);
+      result.current.saveItem({ ...batteries, storeTypes: ['Supermarket'] });
+    });
+
+    await act(async () => {
+      result.current.createBuyList(
+        ['wholemilk', 'bread', 'aabatteries'],
+        'Supermarket',
+        new Map([['wholemilk', 5], ['bread', undefined]]),
+      );
+    });
+
+    const amounts = Object.fromEntries(
+      result.current.shoppingList.map((entry) => [entry.id, entry.restockQuantity]),
+    );
+    expect(amounts).toEqual({ wholemilk: 5, bread: undefined, aabatteries: 8 });
+    expect(result.current.shoppingList.find((entry) => entry.id === 'bread')).not.toHaveProperty('restockQuantity');
+  });
+
+  it('changes one entry, keeps it after a restart, and keeps it when the item is edited', async () => {
+    const first = await renderStock();
+    await act(async () => {
+      first.result.current.saveItem(milk);
+      first.result.current.addOneTimeItem({ name: 'Cake', quantity: 1, unit: '', store: 'Supermarket' });
+    });
+    await act(async () => {
+      first.result.current.createBuyList(['wholemilk'], 'Supermarket');
+    });
+    const milkEntry = entryId('wholemilk', 'Supermarket');
+    const cakeEntry = first.result.current.shoppingList.find((entry) => entry.name === 'Cake')!.entryId;
+
+    await act(async () => {
+      first.result.current.setBuyListQuantity(milkEntry, 6);
+      first.result.current.setBuyListQuantity(cakeEntry, undefined);
+    });
+    await act(async () => {
+      first.result.current.saveItem({ ...milk, note: 'Full fat' }, 'wholemilk');
+    });
+
+    const milkNow = first.result.current.shoppingList.find((entry) => entry.entryId === milkEntry);
+    expect(milkNow).toMatchObject({ restockQuantity: 6, note: 'Full fat' });
+    await waitFor(() => expect(savedSnapshot().shoppingList).toHaveLength(2));
+    await first.unmount();
+
+    const second = await renderStock();
+    const byName = Object.fromEntries(second.result.current.shoppingList.map((entry) => [entry.name, entry]));
+    expect(byName['Whole Milk'].restockQuantity).toBe(6);
+    expect(byName.Cake).toBeDefined();
+    expect(byName.Cake).not.toHaveProperty('restockQuantity');
+  });
+
+  it("gives an unchanged entry the item's new amount when the item is edited", async () => {
+    const { result } = await renderStock();
+    await act(async () => {
+      result.current.saveItem(milk);
+    });
+    await act(async () => {
+      result.current.createBuyList(['wholemilk'], 'Supermarket');
+    });
+
+    await act(async () => {
+      result.current.saveItem({ ...milk, restockQuantity: 4 }, 'wholemilk');
+    });
+
+    expect(result.current.shoppingList[0].restockQuantity).toBe(4);
+  });
+
+  it('ignores amounts that are not 1 or more, and entries that are not listed', async () => {
+    const { result } = await renderStock();
+    await act(async () => {
+      result.current.saveItem(milk);
+    });
+    await act(async () => {
+      result.current.createBuyList(['wholemilk'], 'Supermarket');
+    });
+    const before = result.current.shoppingList;
+
+    await act(async () => {
+      result.current.setBuyListQuantity('["nothing","Supermarket"]', 3);
+    });
+    expect(result.current.shoppingList).toBe(before);
+
+    await act(async () => {
+      result.current.setBuyListQuantity(entryId('wholemilk', 'Supermarket'), 0);
+    });
+    expect(result.current.shoppingList[0]).not.toHaveProperty('restockQuantity');
+  });
+});
+

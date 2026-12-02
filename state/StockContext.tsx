@@ -64,7 +64,17 @@ type StockContextValue = SavedData & {
   storageError: string | null;
   saveItem: (draft: StockItemDraft, id?: string) => string | null;
   deleteItem: (id: string) => void;
-  createBuyList: (itemIds: string[], storeType: string) => void;
+  // Replaces the store's buy list with these items. `amounts` has how many
+  // to buy for items whose amount was changed during the check (undefined
+  // for no amount); the others get their own amount.
+  createBuyList: (
+    itemIds: string[],
+    storeType: string,
+    amounts?: ReadonlyMap<string, number | undefined>,
+  ) => void;
+  // Changes how many to buy for one entry on the buy list; undefined leaves
+  // it without an amount.
+  setBuyListQuantity: (entryId: string, quantity: number | undefined) => void;
   // Puts one stock item on the buy list for a store it's sold at, without a
   // stock check. False when it is already there to buy, or isn't sold there.
   addToBuyList: (itemId: string, storeType: string) => boolean;
@@ -233,6 +243,13 @@ export function readCount(value: unknown, smallest: number): number | undefined 
   return typeof value === 'number' && Number.isInteger(value) && value >= smallest ? value : undefined;
 }
 
+// The entry with this amount to buy, or without one when it isn't 1 or more.
+function withAmount<T extends { restockQuantity?: number }>(entry: T, amount: unknown): T {
+  const { restockQuantity: _previous, ...rest } = entry;
+  const restockQuantity = readCount(amount, 1);
+  return (restockQuantity === undefined ? rest : { ...rest, restockQuantity }) as T;
+}
+
 // The optional amounts, left out when they aren't set.
 function countFields(minimum: unknown, restock: unknown) {
   const minimumQuantity = readCount(minimum, 0);
@@ -285,11 +302,12 @@ function normalizeStockItem(
 }
 
 // An edited item's buy-list entries, updated to match it. An entry goes when
-// the item is no longer sold at that store.
-function relistEntries(list: BuyListItem[], previousId: string, item: StockItem): BuyListItem[] {
+// the item is no longer sold at that store. An amount changed on the buy
+// list stays; otherwise the entry takes the item's new amount.
+function relistEntries(list: BuyListItem[], previous: StockItem, item: StockItem): BuyListItem[] {
   const entries = new Map<string, BuyListItem>();
   for (const entry of list) {
-    if (entry.oneTime || entry.id !== previousId) {
+    if (entry.oneTime || entry.id !== previous.id) {
       entries.set(entry.entryId, entry);
       continue;
     }
@@ -298,7 +316,12 @@ function relistEntries(list: BuyListItem[], previousId: string, item: StockItem)
     );
     if (!store) continue;
     const entryId = JSON.stringify([item.id, store]);
-    entries.set(entryId, { ...item, entryId, shoppingStoreType: store, purchased: entry.purchased });
+    const amount =
+      entry.restockQuantity !== previous.restockQuantity ? entry.restockQuantity : item.restockQuantity;
+    entries.set(
+      entryId,
+      withAmount({ ...item, entryId, shoppingStoreType: store, purchased: entry.purchased }, amount),
+    );
   }
   return [...entries.values()];
 }
@@ -313,14 +336,7 @@ function normalizeOneTimeEntry(value: unknown): BuyListItem {
   const name = typeof record.name === 'string' ? record.name.trim() : '';
   const store =
     typeof record.shoppingStoreType === 'string' ? record.shoppingStoreType.trim() : '';
-  const quantity = record.restockQuantity;
-  if (
-    !name ||
-    !store ||
-    typeof quantity !== 'number' ||
-    !Number.isInteger(quantity) ||
-    quantity < 1
-  ) {
+  if (!name || !store) {
     throw new Error(`“${name || 'A one-time item'}” is missing valid details.`);
   }
   const id =
@@ -329,7 +345,8 @@ function normalizeOneTimeEntry(value: unknown): BuyListItem {
     id,
     name,
     minimumQuantity: 0,
-    restockQuantity: quantity,
+    // Changed on the buy list, it can also have no amount.
+    ...countFields(undefined, record.restockQuantity),
     unit: typeof record.unit === 'string' ? record.unit.trim() : '',
     location: '',
     storeTypes: [store],
@@ -710,7 +727,7 @@ export function StockProvider({ children }: { children: ReactNode }) {
         ? current.items.map((item) => (item.id === existingItem.id ? savedItem : item))
         : [...current.items, savedItem],
       shoppingList: existingItem
-        ? relistEntries(current.shoppingList, existingItem.id, savedItem)
+        ? relistEntries(current.shoppingList, existingItem, savedItem)
         : current.shoppingList,
       recentLocations: rememberPlace(location, current.recentLocations),
       recentStores: storeTypes.reduce(
@@ -733,21 +750,25 @@ export function StockProvider({ children }: { children: ReactNode }) {
   }, [commit]);
 
   const createBuyList = useCallback(
-    (itemIds: string[], storeType: string) => {
+    (itemIds: string[], storeType: string, amounts?: ReadonlyMap<string, number | undefined>) => {
       const current = currentDataRef.current;
       const byId = new Map(current.items.map((item) => [item.id, item]));
       const replacementItems = itemIds.flatMap((id) => {
         const item = byId.get(id);
-        return item && item.storeTypes.includes(storeType)
-          ? [
-              {
-                ...item,
-                entryId: JSON.stringify([item.id, storeType]),
-                shoppingStoreType: storeType,
-                purchased: false,
-              },
-            ]
-          : [];
+        if (!item || !item.storeTypes.includes(storeType)) return [];
+        // An amount changed during the check wins over the item's own.
+        const amount = amounts?.has(id) ? amounts.get(id) : item.restockQuantity;
+        return [
+          withAmount(
+            {
+              ...item,
+              entryId: JSON.stringify([item.id, storeType]),
+              shoppingStoreType: storeType,
+              purchased: false,
+            },
+            amount,
+          ),
+        ];
       });
       commit({
         ...current,
@@ -865,6 +886,17 @@ export function StockProvider({ children }: { children: ReactNode }) {
         ],
       });
     };
+  }, [commit]);
+
+  const setBuyListQuantity = useCallback((entryId: string, quantity: number | undefined) => {
+    const current = currentDataRef.current;
+    if (!current.shoppingList.some((entry) => entry.entryId === entryId)) return;
+    commit({
+      ...current,
+      shoppingList: current.shoppingList.map((entry) =>
+        entry.entryId === entryId ? withAmount(entry, quantity) : entry,
+      ),
+    });
   }, [commit]);
 
   const togglePurchased = useCallback((entryId: string) => {
@@ -995,6 +1027,7 @@ export function StockProvider({ children }: { children: ReactNode }) {
       saveItem,
       deleteItem,
       createBuyList,
+      setBuyListQuantity,
       addToBuyList,
       addOneTimeItem,
       removeFromBuyList,
@@ -1018,6 +1051,7 @@ export function StockProvider({ children }: { children: ReactNode }) {
       saveItem,
       deleteItem,
       createBuyList,
+      setBuyListQuantity,
       addToBuyList,
       addOneTimeItem,
       removeFromBuyList,

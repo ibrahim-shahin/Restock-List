@@ -9,6 +9,7 @@ import type { BuyListItem } from '@/state/StockContext';
 const mockRestore = jest.fn();
 const mockRemoveFromBuyList = jest.fn((_entryId: string): (() => void) | null => mockRestore);
 const mockTogglePurchased = jest.fn();
+const mockSetBuyListQuantity = jest.fn();
 const milk: BuyListItem = {
   id: 'milk', name: 'Milk', minimumQuantity: 1, restockQuantity: 2, unit: 'L', location: 'Fridge',
   storeTypes: ['Supermarket'], createdAt: 1, entryId: '["milk","Supermarket"]', shoppingStoreType: 'Supermarket', purchased: false,
@@ -27,6 +28,7 @@ jest.mock('@/state/StockContext', () => ({
     togglePurchased: mockTogglePurchased,
     clearPurchased: jest.fn(),
     removeFromBuyList: mockRemoveFromBuyList,
+    setBuyListQuantity: mockSetBuyListQuantity,
   }),
 }));
 const mockFocused = { current: true };
@@ -237,5 +239,51 @@ it('shows and shares an item without an amount as just the item', async () => {
   const { message } = share.mock.calls[0][0] as { message: string };
   expect(message).toContain('• Milk — 1.25 JD (Fridge) — Full fat');
   share.mockRestore();
+});
+
+describe('changing how many to buy', () => {
+  it('opens a minus and plus row from the amount, and changes only that entry', async () => {
+    await render(<ShoppingListScreen />);
+    expect(screen.queryByTestId('amount-editor-milk')).toBeNull();
+    const amountButton = screen.getByTestId('buy-amount-milk');
+    expect(amountButton).toHaveTextContent('2 L');
+    expect(amountButton.props.accessibilityLabel).toBe('Change how many Milk: 2 L');
+
+    await fireEvent.press(amountButton);
+    expect(screen.getByTestId('amount-editor-milk')).toBeTruthy();
+    expect(mockTogglePurchased).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByTestId('buy-amount-stepper-milk-more'));
+    expect(mockSetBuyListQuantity).toHaveBeenLastCalledWith('["milk","Supermarket"]', 3);
+    await fireEvent.press(screen.getByTestId('buy-amount-stepper-milk-less'));
+    expect(mockSetBuyListQuantity).toHaveBeenLastCalledWith('["milk","Supermarket"]', 1);
+
+    await fireEvent.press(screen.getByTestId('amount-done-milk'));
+    expect(screen.queryByTestId('amount-editor-milk')).toBeNull();
+  });
+
+  it('offers an amount for an entry without one', async () => {
+    delete milk.restockQuantity;
+    await render(<ShoppingListScreen />);
+    expect(screen.getByTestId('buy-amount-milk')).toHaveTextContent(/Amount/);
+    expect(screen.getByTestId('buy-amount-milk').props.accessibilityLabel).toBe('Change how many Milk: no amount');
+
+    await fireEvent.press(screen.getByTestId('buy-amount-milk'));
+    expect(screen.getByTestId('buy-amount-stepper-milk-value')).toHaveTextContent('No amount');
+    await fireEvent.press(screen.getByTestId('buy-amount-stepper-milk-more'));
+
+    expect(mockSetBuyListQuantity).toHaveBeenCalledWith('["milk","Supermarket"]', 1);
+  });
+
+  it('has one amount open at a time, and ticking an item off stays one tap', async () => {
+    await render(<ShoppingListScreen />);
+    await fireEvent.press(screen.getByTestId('buy-amount-milk'));
+    await fireEvent.press(screen.getByTestId('buy-amount-once-1'));
+
+    expect(screen.queryByTestId('amount-editor-milk')).toBeNull();
+    expect(screen.getByTestId('amount-editor-once-1')).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('buy-item-milk'));
+    expect(mockTogglePurchased).toHaveBeenCalledWith('["milk","Supermarket"]');
+  });
 });
 

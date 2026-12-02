@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { QuantityStepper } from '@/components/QuantityStepper';
 import { MenuButton } from '@/components/SideMenu';
 import { useColors } from '@/hooks/useColors';
 import { useKeepScreenOn } from '@/hooks/useKeepScreenOn';
@@ -47,103 +48,161 @@ async function undoTimeout(): Promise<number | null> {
 function BuyRow({
   item,
   priceText,
+  isEditingAmount,
   onToggle,
   onRemove,
+  onEditAmount,
+  onAmountChange,
 }: {
   item: BuyListItem;
   // The line's cost, when prices are on and the item has one.
   priceText?: string;
+  // Whether the row under it, for changing how many to buy, is open.
+  isEditingAmount: boolean;
   onToggle: () => void;
   onRemove: () => void;
+  // Opens or closes that row.
+  onEditAmount: () => void;
+  onAmountChange: (amount: number | undefined) => void;
 }) {
   const colors = useColors();
+  const amount = quantityLabel(item);
+  const showEditor = isEditingAmount && !item.purchased;
 
   return (
-    <View style={[styles.buyRow, { borderBottomColor: colors.border }]}>
-      <Pressable
-        accessibilityRole="checkbox"
-        accessibilityState={{ checked: item.purchased }}
-        accessibilityLabel={[
-          `${item.purchased ? 'Mark not purchased' : 'Mark purchased'}: ${item.name}`,
-          quantityLabel(item),
-          priceText,
-          item.note,
-          item.oneTime ? 'just this once' : item.location,
-        ]
-          .filter(Boolean)
-          .join(', ')}
-        onPress={onToggle}
-        style={({ pressed }) => [styles.buyToggle, pressed && styles.pressed]}
-        testID={`buy-item-${item.id}`}
-      >
-        <View
-          style={[
-            styles.checkbox,
-            {
-              backgroundColor: item.purchased ? colors.primary : 'transparent',
-              borderColor: item.purchased ? colors.primary : colors.mutedForeground,
-            },
-          ]}
+    <View style={[styles.buyEntry, { borderBottomColor: colors.border }]}>
+      <View style={styles.buyRow}>
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: item.purchased }}
+          accessibilityLabel={[
+            `${item.purchased ? 'Mark not purchased' : 'Mark purchased'}: ${item.name}`,
+            quantityLabel(item),
+            priceText,
+            item.note,
+            item.oneTime ? 'just this once' : item.location,
+          ]
+            .filter(Boolean)
+            .join(', ')}
+          onPress={onToggle}
+          style={({ pressed }) => [styles.buyToggle, pressed && styles.pressed]}
+          testID={`buy-item-${item.id}`}
         >
-          {item.purchased ? (
-            <Feather name="check" size={13} color={colors.primaryForeground} />
-          ) : null}
-        </View>
-        <Text style={[styles.buyEmoji, item.purchased && styles.faded]}>{itemEmoji(item)}</Text>
-        <View style={styles.buyDetails}>
-          <Text
+          <View
             style={[
-              styles.buyName,
-              { color: item.purchased ? colors.mutedForeground : colors.foreground },
-              item.purchased && styles.strikethrough,
+              styles.checkbox,
+              {
+                backgroundColor: item.purchased ? colors.primary : 'transparent',
+                borderColor: item.purchased ? colors.primary : colors.mutedForeground,
+              },
             ]}
           >
-            {item.name}
-          </Text>
-          {item.note ? (
-            <Text
-              numberOfLines={2}
-              style={[styles.buyNote, { color: colors.foreground }]}
-              testID={`buy-note-${item.id}`}
-            >
-              {item.note}
-            </Text>
-          ) : null}
-          {item.oneTime ? (
-            <View style={styles.oneTimeLine}>
-              <Feather name="zap" size={10} color={colors.primary} />
-              <Text style={[styles.oneTimeText, { color: colors.primary }]}>Just this once</Text>
-            </View>
-          ) : (
-            <Text style={[styles.buyLocation, { color: colors.mutedForeground }]}>
-              {item.location}
-            </Text>
-          )}
-          {priceText ? (
-            <Text style={[styles.buyPrice, { color: colors.mutedForeground }]} testID={`buy-price-${item.id}`}>
-              {priceText}
-            </Text>
-          ) : null}
-        </View>
-        {quantityLabel(item) ? (
-          <View style={[styles.quantityPill, { backgroundColor: colors.accent }]}>
-            <Text style={[styles.quantityText, { color: colors.primary }]}>
-              {quantityLabel(item)}
-            </Text>
+            {item.purchased ? (
+              <Feather name="check" size={13} color={colors.primaryForeground} />
+            ) : null}
           </View>
-        ) : null}
-      </Pressable>
-      {item.oneTime ? (
-        <Pressable
-          accessibilityLabel={`Remove ${item.name} from the buy list`}
-          accessibilityRole="button"
-          hitSlop={8}
-          onPress={onRemove}
-          style={({ pressed }) => [styles.removeButton, pressed && styles.pressed]}
-          testID={`remove-buy-item-${item.id}`}
-        >
-          <Feather name="x" size={15} color={colors.mutedForeground} />
+          <Text style={[styles.buyEmoji, item.purchased && styles.faded]}>{itemEmoji(item)}</Text>
+          <View style={styles.buyDetails}>
+            <Text
+              style={[
+                styles.buyName,
+                { color: item.purchased ? colors.mutedForeground : colors.foreground },
+                item.purchased && styles.strikethrough,
+              ]}
+            >
+              {item.name}
+            </Text>
+            {item.note ? (
+              <Text
+                numberOfLines={2}
+                style={[styles.buyNote, { color: colors.foreground }]}
+                testID={`buy-note-${item.id}`}
+              >
+                {item.note}
+              </Text>
+            ) : null}
+            {item.oneTime ? (
+              <View style={styles.oneTimeLine}>
+                <Feather name="zap" size={10} color={colors.primary} />
+                <Text style={[styles.oneTimeText, { color: colors.primary }]}>Just this once</Text>
+              </View>
+            ) : (
+              <Text style={[styles.buyLocation, { color: colors.mutedForeground }]}>
+                {item.location}
+              </Text>
+            )}
+            {priceText ? (
+              <Text style={[styles.buyPrice, { color: colors.mutedForeground }]} testID={`buy-price-${item.id}`}>
+                {priceText}
+              </Text>
+            ) : null}
+          </View>
+          {item.purchased && amount ? (
+            <View style={[styles.quantityPill, { backgroundColor: colors.accent }]}>
+              <Text style={[styles.quantityText, { color: colors.primary }]}>{amount}</Text>
+            </View>
+          ) : null}
         </Pressable>
+        {/* Its own button beside the item, so ticking the item off stays one tap. */}
+        {!item.purchased ? (
+          <Pressable
+            accessibilityLabel={`Change how many ${item.name}: ${amount || 'no amount'}`}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showEditor }}
+            hitSlop={6}
+            onPress={onEditAmount}
+            style={({ pressed }) => [
+              styles.quantityPill,
+              styles.quantityButton,
+              { backgroundColor: showEditor ? colors.primary : colors.accent },
+              pressed && styles.pressed,
+            ]}
+            testID={`buy-amount-${item.id}`}
+          >
+            {amount ? null : (
+              <Feather name="plus" size={11} color={showEditor ? colors.primaryForeground : colors.primary} />
+            )}
+            <Text
+              numberOfLines={1}
+              style={[styles.quantityText, { color: showEditor ? colors.primaryForeground : colors.primary }]}
+            >
+              {amount || 'Amount'}
+            </Text>
+          </Pressable>
+        ) : null}
+        {item.oneTime ? (
+          <Pressable
+            accessibilityLabel={`Remove ${item.name} from the buy list`}
+            accessibilityRole="button"
+            hitSlop={8}
+            onPress={onRemove}
+            style={({ pressed }) => [styles.removeButton, pressed && styles.pressed]}
+            testID={`remove-buy-item-${item.id}`}
+          >
+            <Feather name="x" size={15} color={colors.mutedForeground} />
+          </Pressable>
+        ) : null}
+      </View>
+      {showEditor ? (
+        <View style={styles.amountEditor} testID={`amount-editor-${item.id}`}>
+          <Text style={[styles.amountEditorLabel, { color: colors.mutedForeground }]}>How many to buy</Text>
+          <QuantityStepper
+            label={`How many ${item.name} to buy`}
+            onChange={onAmountChange}
+            testID={`buy-amount-stepper-${item.id}`}
+            value={item.restockQuantity}
+            valueText={amount || 'No amount'}
+          />
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={8}
+            onPress={onEditAmount}
+            style={({ pressed }) => [styles.amountDone, pressed && styles.pressed]}
+            testID={`amount-done-${item.id}`}
+          >
+            <Text style={[styles.amountDoneText, { color: colors.primary }]}>Done</Text>
+          </Pressable>
+        </View>
       ) : null}
     </View>
   );
@@ -152,7 +211,10 @@ function BuyRow({
 export default function ShoppingListScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { shoppingList, items, togglePurchased, clearPurchased, removeFromBuyList } = useStock();
+  const { shoppingList, items, togglePurchased, clearPurchased, removeFromBuyList, setBuyListQuantity } =
+    useStock();
+  // The entry whose amount is being changed, if any.
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   // The last removed one-time item, which can be put back for a few seconds.
   const [undo, setUndo] = useState<{ name: string; restore: () => void } | null>(null);
 
@@ -426,8 +488,13 @@ export default function ShoppingListScreen() {
                         key={item.entryId}
                         item={item}
                         priceText={priceOf(item)}
+                        isEditingAmount={editingEntryId === item.entryId}
                         onToggle={() => togglePurchased(item.entryId)}
                         onRemove={() => remove(item)}
+                        onEditAmount={() =>
+                          setEditingEntryId((current) => (current === item.entryId ? null : item.entryId))
+                        }
+                        onAmountChange={(amount) => setBuyListQuantity(item.entryId, amount)}
                       />
                     ))}
                     <Pressable
@@ -526,7 +593,8 @@ const styles = StyleSheet.create({
   storeTitle: { fontFamily: 'Inter_700Bold', fontSize: 14, flex: 1 },
   storeCount: { fontFamily: 'Inter_500Medium', fontSize: 11 },
   groupCard: { borderRadius: 18, overflow: 'hidden', paddingHorizontal: 13 },
-  buyRow: { minHeight: 70, flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  buyEntry: { borderBottomWidth: StyleSheet.hairlineWidth },
+  buyRow: { minHeight: 70, flexDirection: 'row', alignItems: 'center', gap: 8 },
   buyToggle: { flex: 1, minHeight: 70, flexDirection: 'row', alignItems: 'center', gap: 11 },
   checkbox: { height: 22, width: 22, borderRadius: 8, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   buyEmoji: { fontSize: 20 },
@@ -538,6 +606,11 @@ const styles = StyleSheet.create({
   strikethrough: { textDecorationLine: 'line-through' },
   quantityPill: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 11, maxWidth: 118 },
   quantityText: { fontFamily: 'Inter_600SemiBold', fontSize: 10 },
+  quantityButton: { minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  amountEditor: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingBottom: 12, paddingLeft: 33 },
+  amountEditorLabel: { flex: 1, fontFamily: 'Inter_500Medium', fontSize: 11 },
+  amountDone: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 4 },
+  amountDoneText: { fontFamily: 'Inter_700Bold', fontSize: 12 },
   clearButton: { minHeight: 43, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 14 },
   clearText: { fontFamily: 'Inter_500Medium', fontSize: 11 },
   secondaryButton: { minHeight: 46, borderRadius: 15, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 },

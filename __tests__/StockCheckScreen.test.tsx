@@ -82,20 +82,20 @@ it('goes back to the previous item and lets you change the answer', async () => 
   await fireEvent.press(screen.getByTestId('stock-answer-no'));
 
   expect(mockCreateBuyList).toHaveBeenCalledTimes(1);
-  expect(mockCreateBuyList).toHaveBeenCalledWith(['bread'], 'Supermarket');
+  expect(mockCreateBuyList).toHaveBeenCalledWith(['bread'], 'Supermarket', new Map());
 });
 
 it('changes the last answer from the result and rebuilds the buy list', async () => {
   await startCheck();
   await fireEvent.press(screen.getByTestId('stock-answer-yes'));
   await fireEvent.press(screen.getByTestId('stock-answer-no'));
-  expect(mockCreateBuyList).toHaveBeenLastCalledWith(['bread'], 'Supermarket');
+  expect(mockCreateBuyList).toHaveBeenLastCalledWith(['bread'], 'Supermarket', new Map());
 
   await fireEvent.press(screen.getByTestId('change-last-answer-button'));
   expect(screen.getByText('Bread')).toBeTruthy();
   await fireEvent.press(screen.getByTestId('stock-answer-yes'));
 
-  expect(mockCreateBuyList).toHaveBeenLastCalledWith([], 'Supermarket');
+  expect(mockCreateBuyList).toHaveBeenLastCalledWith([], 'Supermarket', new Map());
 });
 
 function captureBackListeners() {
@@ -158,7 +158,7 @@ it('checks one storage place at a time and says where to go next', async () => {
   expect(screen.getByTestId('check-place')).toHaveTextContent(/Pantry.*1 of 1/);
   await fireEvent.press(screen.getByTestId('stock-answer-no'));
 
-  expect(mockCreateBuyList).toHaveBeenCalledWith(['yogurt', 'rice'], 'Supermarket');
+  expect(mockCreateBuyList).toHaveBeenCalledWith(['yogurt', 'rice'], 'Supermarket', new Map());
 });
 
 it('follows your route through the home', async () => {
@@ -185,3 +185,71 @@ it('asks whether you have enough when an item has no minimum', async () => {
   await fireEvent.press(screen.getByTestId('stock-answer-yes'));
   expect(screen.getByTestId('check-question')).toHaveTextContent('Do you have at least');
 });
+
+describe('how many the No answer adds', () => {
+  it('says how many it adds, and lets you change it for this check', async () => {
+    await startCheck();
+    const no = () => screen.getByTestId('stock-answer-no');
+    expect(no()).toHaveTextContent(/No, add 2 L to my list/);
+    expect(screen.getByTestId('check-amount-value')).toHaveTextContent('2 L');
+
+    await fireEvent.press(screen.getByTestId('check-amount-more'));
+    expect(no()).toHaveTextContent(/No, add 3 L to my list/);
+    await fireEvent.press(screen.getByTestId('check-amount-less'));
+    await fireEvent.press(screen.getByTestId('check-amount-less'));
+    expect(no()).toHaveTextContent(/No, add 1 L to my list/);
+
+    await fireEvent.press(no());
+    await fireEvent.press(screen.getByTestId('stock-answer-no'));
+
+    // Milk gets the amount chosen; bread, unchanged, gets its own.
+    expect(mockCreateBuyList).toHaveBeenCalledWith(['milk', 'bread'], 'Supermarket', new Map([['milk', 1]]));
+  });
+
+  it("keeps the old wording for an item without an amount, and plus gives it one", async () => {
+    mockItems = [
+      { id: 'salt', name: 'Salt', unit: '', location: 'Attic', storeTypes: ['Supermarket'], createdAt: 1 },
+    ];
+    await startCheck();
+    expect(screen.getByTestId('stock-answer-no')).toHaveTextContent(/No, add it to my list/);
+    expect(screen.getByTestId('check-amount-value')).toHaveTextContent('No amount');
+    expect(screen.getByTestId('check-amount-less').props.accessibilityState).toMatchObject({ disabled: true });
+
+    await fireEvent.press(screen.getByTestId('check-amount-more'));
+    expect(screen.getByTestId('stock-answer-no')).toHaveTextContent(/No, add 1 to my list/);
+    await fireEvent.press(screen.getByTestId('check-amount-less'));
+    expect(screen.getByTestId('stock-answer-no')).toHaveTextContent(/No, add it to my list/);
+
+    await fireEvent.press(screen.getByTestId('stock-answer-no'));
+    expect(mockCreateBuyList).toHaveBeenCalledWith(['salt'], 'Supermarket', new Map([['salt', undefined]]));
+  });
+
+  it('can be changed with a screen reader, as one control', async () => {
+    await startCheck();
+    const stepper = screen.getByTestId('check-amount');
+    expect(stepper.props.accessibilityRole).toBe('adjustable');
+    expect(stepper.props.accessibilityLabel).toBe("How many Milk to add if you're short");
+    expect(stepper.props.accessibilityValue).toEqual({ text: '2 L' });
+
+    await fireEvent(stepper, 'accessibilityAction', { nativeEvent: { actionName: 'increment' } });
+    expect(screen.getByTestId('check-amount').props.accessibilityValue).toEqual({ text: '3 L' });
+    await fireEvent(screen.getByTestId('check-amount'), 'accessibilityAction', {
+      nativeEvent: { actionName: 'decrement' },
+    });
+    expect(screen.getByTestId('check-amount').props.accessibilityValue).toEqual({ text: '2 L' });
+  });
+
+  it('remembers a changed amount when you go back to the item, and forgets it for another store', async () => {
+    await startCheck();
+    await fireEvent.press(screen.getByTestId('check-amount-more'));
+    await fireEvent.press(screen.getByTestId('stock-answer-no'));
+
+    await fireEvent.press(screen.getByTestId('previous-item-button'));
+    expect(screen.getByTestId('stock-answer-no')).toHaveTextContent(/No, add 3 L to my list/);
+
+    await fireEvent.press(screen.getByTestId('close-stock-check'));
+    await fireEvent.press(screen.getByTestId('choose-store-Supermarket'));
+    expect(screen.getByTestId('stock-answer-no')).toHaveTextContent(/No, add 2 L to my list/);
+  });
+});
+

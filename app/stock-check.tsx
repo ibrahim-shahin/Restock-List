@@ -11,9 +11,11 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { QuantityStepper } from '@/components/QuantityStepper';
 import { useColors } from '@/hooks/useColors';
 import { useSettings } from '@/state/Settings';
 import { useStock } from '@/state/StockContext';
+import { addToListLabel, amountText } from '@/utils/amount';
 import { itemEmoji } from '@/utils/emoji';
 import { tapFeedback } from '@/utils/haptics';
 import {
@@ -31,6 +33,9 @@ export default function StockCheckScreen() {
   const { settings } = useSettings();
   const [selectedStoreType, setSelectedStoreType] = useState<string | null>(null);
   const [answers, setAnswers] = useState<boolean[]>([]);
+  // How many to add, for items you changed it for during this check
+  // (undefined for no amount). Other items add their own amount.
+  const [amounts, setAmounts] = useState<ReadonlyMap<string, number | undefined>>(() => new Map());
 
   const storeTypes = [...new Set(items.flatMap((item) => item.storeTypes))];
   // Checked place by place, in the order of your route through the home.
@@ -45,6 +50,11 @@ export default function StockCheckScreen() {
   const shortItems = shortItemIds(storeItems.map((item) => item.id), answers);
   const currentItem = storeItems[currentIndex];
   const place = placeProgress(storeItems, currentIndex);
+  const currentAmount = currentItem
+    ? amounts.has(currentItem.id)
+      ? amounts.get(currentItem.id)
+      : currentItem.restockQuantity
+    : undefined;
   const progress = storeItems.length
     ? (currentIndex / storeItems.length) * 100
     : 0;
@@ -52,6 +62,13 @@ export default function StockCheckScreen() {
   function chooseAnotherStore() {
     setSelectedStoreType(null);
     setAnswers([]);
+    setAmounts(new Map());
+  }
+
+  function changeAmount(amount: number | undefined) {
+    if (!currentItem) return;
+    const itemId = currentItem.id;
+    setAmounts((current) => new Map(current).set(itemId, amount));
   }
 
   function answer(hasEnough: boolean) {
@@ -63,6 +80,7 @@ export default function StockCheckScreen() {
       createBuyList(
         shortItemIds(storeItems.map((item) => item.id), next),
         selectedStoreType ?? '',
+        amounts,
       );
     }
   }
@@ -182,6 +200,7 @@ export default function StockCheckScreen() {
                   accessibilityRole="button"
                   onPress={() => {
                     setAnswers([]);
+                    setAmounts(new Map());
                     setSelectedStoreType(storeType);
                   }}
                   style={({ pressed }) => [
@@ -353,6 +372,19 @@ export default function StockCheckScreen() {
                   </Text>
                 </>
               )}
+              {/* How many the No answer adds; changing it is for this check only. */}
+              <View style={styles.amountBlock}>
+                <Text style={[styles.amountLabel, { color: colors.mutedForeground }]}>
+                  If not, add
+                </Text>
+                <QuantityStepper
+                  label={`How many ${currentItem.name} to add if you're short`}
+                  onChange={changeAmount}
+                  testID="check-amount"
+                  value={currentAmount}
+                  valueText={amountText(currentAmount, currentItem.unit)}
+                />
+              </View>
               {place?.nextPlace && place.position === place.count ? (
                 <View style={styles.locationLine} testID="next-place">
                   <Feather name="corner-down-right" size={13} color={colors.mutedForeground} />
@@ -401,7 +433,7 @@ export default function StockCheckScreen() {
                   <Feather name="plus" size={18} color={colors.primary} />
                 </View>
                 <Text style={[styles.answerTitle, { color: colors.foreground }]}>
-                  No, add it to my list
+                  {addToListLabel(currentAmount, currentItem.unit)}
                 </Text>
                 <Feather name="arrow-right" size={17} color={colors.mutedForeground} />
               </Pressable>
@@ -466,6 +498,8 @@ const styles = StyleSheet.create({
   minimumValue: { fontFamily: 'Inter_700Bold', fontSize: 28 },
   minimumUnit: { fontFamily: 'Inter_600SemiBold', fontSize: 13 },
   questionSuffix: { fontFamily: 'Inter_400Regular', fontSize: 14 },
+  amountBlock: { alignItems: 'center', gap: 8, marginTop: 20 },
+  amountLabel: { fontFamily: 'Inter_500Medium', fontSize: 12 },
   locationLine: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 18 },
   locationText: { fontFamily: 'Inter_500Medium', fontSize: 11 },
   answers: { gap: 11, paddingHorizontal: 24, paddingTop: 10 },
