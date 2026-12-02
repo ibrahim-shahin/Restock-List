@@ -80,7 +80,7 @@ it('opens the one-time item form, for a store or in general', async () => {
 });
 
 it('shares one-time items without a storage place', async () => {
-  const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: Share.sharedAction });
+  const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: Share.sharedAction, activityType: undefined });
   await render(<ShoppingListScreen />);
 
   await fireEvent.press(screen.getByTestId('share-buy-list-button'));
@@ -203,7 +203,7 @@ describe('prices', () => {
 
   it('are included when you share the list', async () => {
     mockPrices.current = { showPrices: true, currency: 'JD' };
-    const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: Share.sharedAction });
+    const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: Share.sharedAction, activityType: undefined });
     await render(<ShoppingListScreen />);
 
     await fireEvent.press(screen.getByTestId('share-buy-list-button'));
@@ -225,7 +225,7 @@ describe('prices', () => {
 it('shows and shares an item without an amount as just the item', async () => {
   delete milk.restockQuantity;
   mockPrices.current = { showPrices: true, currency: 'JD' };
-  const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: Share.sharedAction });
+  const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: Share.sharedAction, activityType: undefined });
   await render(<ShoppingListScreen />);
 
   expect(screen.getByTestId('buy-item-milk').props.accessibilityLabel).toBe(

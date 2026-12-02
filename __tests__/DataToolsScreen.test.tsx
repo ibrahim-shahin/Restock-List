@@ -68,7 +68,7 @@ beforeEach(() => {
   alerts = [];
   mockStock.current = { ...mockStock.current, loadProblem: null, loadNotice: null, savedCopyCount: 0 };
   jest.spyOn(Alert, 'alert').mockImplementation((title, _message, buttons) => {
-    alerts.push({ title, buttons });
+    alerts.push({ title: title ?? '', buttons });
   });
 });
 

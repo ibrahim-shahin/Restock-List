@@ -88,6 +88,8 @@ export async function scheduleWeeklyReminder(
   // Android groups notifications in channels; this is a no-op elsewhere.
   await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
     name: 'Stock check reminders',
+    // It is exported; the lint rule can't read how expo-notifications 58 builds its enums.
+    // eslint-disable-next-line import/namespace
     importance: Notifications.AndroidImportance.DEFAULT,
   });
   await cancelWeeklyReminder();

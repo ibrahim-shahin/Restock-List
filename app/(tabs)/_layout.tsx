@@ -1,5 +1,5 @@
 import React from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View, type ColorValue } from 'react-native';
 import { useColorMode, useColors } from '@/hooks/useColors';
 import { Feather } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
@@ -7,6 +7,9 @@ import { isLiquidGlassAvailable } from 'expo-glass-effect';
 import { Tabs } from 'expo-router';
 import { NativeTabs } from 'expo-router/unstable-native-tabs';
 import { SymbolView } from 'expo-symbols';
+
+// The tab bar hands icons the palette's colours, which are plain strings.
+const iconColor = (color: ColorValue) => (typeof color === 'string' ? color : undefined);
 
 // IMPORTANT: iOS 26 uses NativeTabs for native tabs with liquid glass support.
 // NativeTabs intentionally does NOT use custom design tokens — liquid glass
@@ -76,7 +79,7 @@ function ClassicTabLayout() {
             isIOS ? (
               <SymbolView name="shippingbox" tintColor={color} size={24} />
             ) : (
-              <Feather name="package" size={22} color={color} />
+              <Feather name="package" size={22} color={iconColor(color)} />
             ),
         }}
       />
@@ -88,7 +91,7 @@ function ClassicTabLayout() {
             isIOS ? (
               <SymbolView name="cart" tintColor={color} size={24} />
             ) : (
-              <Feather name="shopping-bag" size={22} color={color} />
+              <Feather name="shopping-bag" size={22} color={iconColor(color)} />
             ),
         }}
       />
