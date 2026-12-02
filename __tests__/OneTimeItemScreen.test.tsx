@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import React from 'react';
 import OneTimeItemScreen from '@/app/one-time-item';
@@ -8,6 +8,7 @@ const mockAddOneTimeItem = jest.fn((_draft: unknown): string | null => null);
 const mockFlushSaves = jest.fn(() => Promise.resolve());
 const mockParams = { current: {} as { store?: string } };
 const mockStores = { current: ['Supermarket', 'Bakery'] };
+const mockShoppingList = { current: [] as { shoppingStoreType: string }[] };
 
 jest.mock('@/state/StockContext', () => ({
   useStock: () => ({
@@ -21,7 +22,7 @@ jest.mock('@/state/StockContext', () => ({
       storeTypes: [store],
       createdAt: 1,
     })),
-    shoppingList: [],
+    shoppingList: mockShoppingList.current,
     recentStores: [],
     isLoading: false,
     addOneTimeItem: mockAddOneTimeItem,
@@ -40,6 +41,15 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockParams.current = {};
   mockStores.current = ['Supermarket', 'Bakery'];
+  mockShoppingList.current = [];
+});
+
+// A form closes a couple of frames after saving; let a test's close finish
+// before the next test starts.
+afterEach(async () => {
+  for (let frame = 0; frame < 3; frame += 1) {
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  }
 });
 
 it('adds the item for the store it was opened from, then closes', async () => {
@@ -79,6 +89,29 @@ it('adds the item once and closes once, however fast you tap', async () => {
   written();
   await waitFor(() => expect(router.back).toHaveBeenCalledTimes(1));
   expect(mockAddOneTimeItem).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the stores in their order while it closes', async () => {
+  // Stores on the buy list come first, so adding a bakery item moves Bakery up.
+  mockAddOneTimeItem.mockImplementationOnce(() => {
+    mockShoppingList.current = [{ shoppingStoreType: 'Bakery' }];
+    return null;
+  });
+  const stores = () =>
+    screen.getAllByTestId(/^one-time-store-(Supermarket|Bakery)$/).map((chip) => chip.props.testID);
+  await render(<OneTimeItemScreen />);
+  await fireEvent.changeText(screen.getByTestId('one-time-name-input'), 'Bread rolls');
+  await fireEvent.press(screen.getByTestId('one-time-store-Bakery'));
+  const before = stores();
+  expect(before).toEqual(['one-time-store-Supermarket', 'one-time-store-Bakery']);
+
+  await fireEvent.press(screen.getByTestId('save-one-time-item'));
+  // The stock changed, so the form draws again, as it does in the app.
+  await screen.rerender(<OneTimeItemScreen />);
+
+  expect(mockAddOneTimeItem).toHaveBeenCalledWith(expect.objectContaining({ store: 'Bakery' }));
+  expect(stores()).toEqual(before);
+  await waitFor(() => expect(router.back).toHaveBeenCalledTimes(1));
 });
 
 it('lets you pick a store or type a new one', async () => {

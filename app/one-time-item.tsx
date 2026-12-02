@@ -12,6 +12,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FormScrollView } from '@/components/FormScrollView';
 import { useCloseForm } from '@/hooks/useCloseForm';
+import { useHeld } from '@/hooks/useHeld';
 import { useColors } from '@/hooks/useColors';
 import { MAX_NOTE_LENGTH, useStock } from '@/state/StockContext';
 import { useSettings } from '@/state/Settings';
@@ -38,6 +39,9 @@ export default function OneTimeItemScreen() {
     ...items.flatMap((item) => item.storeTypes),
     ...recentStores,
   ]);
+  // Adding the item can reorder the stores; they keep their order while the
+  // form closes (see useHeld).
+  const shownStores = useHeld(knownStores);
   const [name, setName] = useState('');
   const [quantity, setQuantity] = useState('1');
   const [unit, setUnit] = useState('');
@@ -59,6 +63,7 @@ export default function OneTimeItemScreen() {
 
   function save() {
     if (isClosing()) return;
+    shownStores.hold();
     const message = addOneTimeItem({
       name,
       quantity: Number(quantity || '1'),
@@ -68,6 +73,7 @@ export default function OneTimeItemScreen() {
       price: readPrice(price),
     });
     if (message) {
+      shownStores.release();
       setError(message);
       return;
     }
@@ -193,9 +199,9 @@ export default function OneTimeItemScreen() {
 
         <View style={styles.fieldGroup}>
           <Text style={[styles.label, { color: colors.foreground }]}>WHERE WILL YOU BUY IT?</Text>
-          {knownStores.length > 0 ? (
+          {shownStores.value.length > 0 ? (
             <View style={styles.chips}>
-              {knownStores.map((option) => {
+              {shownStores.value.map((option) => {
                 const selected = option.toLocaleLowerCase() === store.trim().toLocaleLowerCase();
                 return (
                   <Pressable
@@ -237,7 +243,7 @@ export default function OneTimeItemScreen() {
               if (error) setError('');
             }}
             onSubmitEditing={save}
-            placeholder={knownStores.length > 0 ? 'Or type another store' : 'e.g. Pharmacy'}
+            placeholder={shownStores.value.length > 0 ? 'Or type another store' : 'e.g. Pharmacy'}
             placeholderTextColor={colors.mutedForeground}
             returnKeyType="done"
             style={fieldStyle}

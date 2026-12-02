@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { FormScrollView } from '@/components/FormScrollView';
 import { useCloseForm } from '@/hooks/useCloseForm';
+import { useHeld } from '@/hooks/useHeld';
 import { useColors } from '@/hooks/useColors';
 import { useSettings } from '@/state/Settings';
 import { EMOJI_CHOICES, suggestEmoji } from '@/utils/emoji';
@@ -76,6 +77,9 @@ export default function ItemFormScreen() {
     saveItem,
     deleteItem,
   } = useStock();
+  // Saving moves the place and stores you chose to the front of these lists.
+  // They keep their order while the form closes (see useHeld).
+  const recent = useHeld({ locations: recentLocations, stores: recentStores });
   const existingItem = items.find((item) => item.id === itemId);
   const initialized = useRef(!itemId);
   const [name, setName] = useState(existingItem?.name ?? '');
@@ -169,8 +173,10 @@ export default function ItemFormScreen() {
       ...(note.trim() ? { note: note.trim() } : {}),
       ...(readPrice(price) !== undefined ? { price: readPrice(price) } : {}),
     };
+    recent.hold();
     const savedId = saveItem(draft, itemId);
     if (!savedId) {
+      recent.release();
       setError('An item with this name is already in your stock. Try another name.');
       return;
     }
@@ -411,13 +417,13 @@ export default function ItemFormScreen() {
             testID="item-location-input"
             value={location}
           />
-          {recentLocations.length > 0 ? (
+          {recent.value.locations.length > 0 ? (
             <>
               <Text style={[styles.helperLabel, { color: colors.mutedForeground }]}>
                 RECENT LOCATIONS
               </Text>
               <ChoiceChips
-                options={recentLocations}
+                options={recent.value.locations}
                 value={location}
                 onSelect={setLocation}
               />
@@ -477,13 +483,13 @@ export default function ItemFormScreen() {
               <Feather name="plus" size={17} color={colors.primary} />
             </Pressable>
           </View>
-          {recentStores.length > 0 ? (
+          {recent.value.stores.length > 0 ? (
             <>
               <Text style={[styles.helperLabel, { color: colors.mutedForeground }]}>
                 RECENT STORES
               </Text>
               <ChoiceChips
-                options={recentStores.filter(
+                options={recent.value.stores.filter(
                   (store) =>
                     !storeTypes.some(
                       (selected) =>

@@ -7,12 +7,13 @@ import ItemFormScreen from '@/app/item-form';
 const mockSaveItem = jest.fn((_draft: unknown, _id?: string) => 'saved');
 // Resolves when the stock is written; tests can hold it back.
 const mockFlushSaves = jest.fn(() => Promise.resolve());
+const mockRecent = { locations: ['Fridge'], stores: ['Supermarket'] };
 
 jest.mock('@/state/StockContext', () => ({
   useStock: () => ({
     items: [],
-    recentLocations: ['Fridge'],
-    recentStores: ['Supermarket'],
+    recentLocations: mockRecent.locations,
+    recentStores: mockRecent.stores,
     isLoading: false,
     saveItem: mockSaveItem,
     deleteItem: jest.fn(),
@@ -51,6 +52,16 @@ async function fillInMilk() {
 beforeEach(() => {
   jest.clearAllMocks();
   mockPrices.current = { showPrices: false, currency: '' };
+  mockRecent.locations = ['Fridge'];
+  mockRecent.stores = ['Supermarket'];
+});
+
+// A form closes a couple of frames after saving; let a test's close finish
+// before the next test starts.
+afterEach(async () => {
+  for (let frame = 0; frame < 3; frame += 1) {
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  }
 });
 
 it('picks an icon from the name until you choose one', async () => {
@@ -194,12 +205,83 @@ describe('closing', () => {
       jest.advanceTimersByTime(1400);
     });
     expect(router.back).not.toHaveBeenCalled();
+    // 1.5 s, plus the two frames it waits for the screen to be drawn.
     await act(async () => {
-      jest.advanceTimersByTime(100);
+      await jest.advanceTimersByTimeAsync(150);
     });
 
     expect(router.back).toHaveBeenCalledTimes(1);
     jest.useRealTimers();
+  });
+
+  it('waits until the save is drawn before it closes', async () => {
+    const frames: (() => void)[] = [];
+    const nextFrame = jest.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.push(() => callback(0));
+      return frames.length;
+    });
+    try {
+      await render(<ItemFormScreen />);
+      await fillInMilk();
+
+      await fireEvent.press(screen.getByTestId('save-item-button'));
+      await waitFor(() => expect(frames).toHaveLength(1));
+      await act(async () => frames[0]());
+      expect(frames).toHaveLength(2);
+      expect(router.back).not.toHaveBeenCalled();
+
+      await act(async () => frames[1]());
+      expect(router.back).toHaveBeenCalledTimes(1);
+    } finally {
+      nextFrame.mockRestore();
+    }
+  });
+
+  it('keeps the recent places and stores in their order while it closes', async () => {
+    mockRecent.locations = ['Fridge', 'Pantry'];
+    mockRecent.stores = ['Supermarket', 'Bakery'];
+    // Like the real stock, saving puts the place and store you used first.
+    mockSaveItem.mockImplementationOnce(() => {
+      mockRecent.locations = ['Pantry', 'Fridge'];
+      mockRecent.stores = ['Bakery', 'Supermarket'];
+      return 'saved';
+    });
+    const chips = () =>
+      screen.getAllByText(/^(Fridge|Pantry|Supermarket|Bakery)$/).map((chip) => chip.props.children);
+    await render(<ItemFormScreen />);
+    await fireEvent.changeText(screen.getByTestId('item-name-input'), 'Bread');
+    await fireEvent.press(screen.getByText('Pantry'));
+    await fireEvent.press(screen.getByText('Bakery'));
+    const before = chips();
+    expect(before).toEqual(['Fridge', 'Pantry', 'Bakery', 'Supermarket']);
+
+    await fireEvent.press(screen.getByTestId('save-item-button'));
+    // The stock changed, so the form draws again, as it does in the app.
+    await screen.rerender(<ItemFormScreen />);
+
+    expect(mockSaveItem).toHaveBeenCalledWith(
+      expect.objectContaining({ location: 'Pantry', storeTypes: ['Bakery'] }),
+      undefined,
+    );
+    expect(chips()).toEqual(before);
+    await waitFor(() => expect(router.back).toHaveBeenCalledTimes(1));
+  });
+
+  it('shows the lists as they are again when the save is refused', async () => {
+    mockRecent.locations = ['Fridge', 'Pantry'];
+    mockSaveItem.mockImplementationOnce(() => {
+      mockRecent.locations = ['Pantry', 'Fridge'];
+      return null as never;
+    });
+    await render(<ItemFormScreen />);
+    await fillInMilk();
+
+    await fireEvent.press(screen.getByTestId('save-item-button'));
+
+    expect(screen.getAllByText(/^(Fridge|Pantry)$/).map((chip) => chip.props.children)).toEqual([
+      'Pantry',
+      'Fridge',
+    ]);
   });
 
   it('closes without saving from the close button', async () => {
